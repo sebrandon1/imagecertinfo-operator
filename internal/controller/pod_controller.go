@@ -1189,11 +1189,18 @@ func (r *PodReconciler) orphanExpired(
 func (r *PodReconciler) deleteOrphan(
 	ctx context.Context, cr *securityv1alpha1.ImageCertificationInfo,
 ) error {
-	if err := r.Delete(ctx, cr); err != nil {
-		if apierrors.IsNotFound(err) {
-			return nil
-		}
+	// The CR was judged expired from a cached list. Delete it only if it is
+	// still that exact version: a pod reference added in the meantime bumps
+	// the resourceVersion, and the API server then refuses with a Conflict.
+	err := r.Delete(ctx, cr, client.Preconditions{UID: &cr.UID, ResourceVersion: &cr.ResourceVersion})
+	switch {
+	case apierrors.IsNotFound(err):
+		return nil
+	case apierrors.IsConflict(err):
+		log.FromContext(ctx).V(1).Info("Orphan changed since it was listed, keeping it", "crName", cr.Name)
 
+		return nil
+	case err != nil:
 		return err
 	}
 

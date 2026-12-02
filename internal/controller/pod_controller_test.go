@@ -3499,6 +3499,61 @@ func TestPodReconciler_CleanupStaleReferences_OrphanRetention(t *testing.T) {
 	}
 }
 
+func TestPodReconciler_DeleteOrphan_KeepsChangedCR(t *testing.T) {
+	ctx := context.Background()
+	scheme := newTestScheme()
+	old := metav1.NewTime(time.Now().Add(-2 * time.Hour))
+	cr := orphanCR("registry.redhat.io.ubi8.ubi.orphan", &old, nil)
+
+	fakeClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(cr).
+		WithStatusSubresource(cr).
+		Build()
+	recorder := record.NewFakeRecorder(10)
+	reconciler := &PodReconciler{
+		Client:          fakeClient,
+		Scheme:          scheme,
+		Recorder:        recorder,
+		OrphanRetention: time.Hour,
+	}
+
+	// stale is the copy the cleanup loop judged expired.
+	var stale securityv1alpha1.ImageCertificationInfo
+	if err := fakeClient.Get(ctx, client.ObjectKey{Name: cr.Name}, &stale); err != nil {
+		t.Fatalf("Get() error = %v", err)
+	}
+
+	// A pod starts using the image before the delete lands.
+	live := stale.DeepCopy()
+	live.Status.PodReferences = []securityv1alpha1.PodReference{{Namespace: testNamespace, Name: testExistingPod}}
+	if err := fakeClient.Status().Update(ctx, live); err != nil {
+		t.Fatalf("Status().Update() error = %v", err)
+	}
+
+	deletedBefore := testutil.ToFloat64(metrics.ImagesGarbageCollectedTotal)
+
+	if err := reconciler.deleteOrphan(ctx, &stale); err != nil {
+		t.Fatalf("deleteOrphan() error = %v, want nil for a changed CR", err)
+	}
+
+	var got securityv1alpha1.ImageCertificationInfo
+	if err := fakeClient.Get(ctx, client.ObjectKey{Name: cr.Name}, &got); err != nil {
+		t.Fatalf("CR was removed (err = %v), want it kept because it changed after the list", err)
+	}
+	if len(got.Status.PodReferences) != 1 {
+		t.Errorf("PodReferences = %v, want the new reference kept", got.Status.PodReferences)
+	}
+	if delta := testutil.ToFloat64(metrics.ImagesGarbageCollectedTotal) - deletedBefore; delta != 0 {
+		t.Errorf("images_garbage_collected_total delta = %v, want 0", delta)
+	}
+	select {
+	case ev := <-recorder.Events:
+		t.Errorf("unexpected event %q, want none for a kept CR", ev)
+	default:
+	}
+}
+
 func TestPodReconciler_RefreshAllImages_SkipsOrphansWhenRetentionEnabled(t *testing.T) {
 	ctx := context.Background()
 	scheme := newTestScheme()
