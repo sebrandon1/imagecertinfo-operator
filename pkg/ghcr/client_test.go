@@ -75,6 +75,31 @@ func TestGetPackage(t *testing.T) {
 		}
 	})
 
+	t.Run("escapes a nested package name as one segment", func(t *testing.T) {
+		const want = "/orgs/example/packages/container/team%2Fapp"
+
+		var got string
+
+		client := withServer(t, func(w http.ResponseWriter, r *http.Request) {
+			got = r.URL.EscapedPath()
+			if got != want {
+				http.NotFound(w, r)
+				return
+			}
+
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(body))
+		})
+
+		info, err := client.GetPackage(context.Background(), "example", "team/app")
+		if err != nil {
+			t.Fatalf("GetPackage() error = %v, want nil (server saw %q, want %q)", err, got, want)
+		}
+		if info.Name != "team/app" {
+			t.Errorf("Name = %q, want team/app", info.Name)
+		}
+	})
+
 	t.Run("falls back to the users endpoint", func(t *testing.T) {
 		client := withServer(t, func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path != "/users/someone/packages/container/app" {
