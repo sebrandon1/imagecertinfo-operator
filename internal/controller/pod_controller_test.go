@@ -3115,6 +3115,46 @@ func TestProcessEnrichRequest_PermanentFailureIsNotRequeued(t *testing.T) {
 	}
 }
 
+func TestProcessEnrichRequest_GHCRRateLimitIsNotRequeued(t *testing.T) {
+	scheme := newTestScheme()
+	cr := ghcrTestCR()
+	item := enrichRequest{
+		crName: testCRName,
+		ref:    image.Reference{Registry: RegistryGHCR, Repository: ghcrRepository, Digest: testDigest},
+	}
+
+	tests := []struct {
+		name         string
+		err          error
+		wantRequeues int
+	}{
+		// The queue's backoff would spend every retry inside the rate-limit
+		// window, each one costing more quota.
+		{"rate limit is left to the periodic refresh", ghcr.ErrRateLimited, 0},
+		{"transient failure is retried", errors.New("github unavailable"), 1},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fakeClient := fake.NewClientBuilder().
+				WithScheme(scheme).WithObjects(cr.DeepCopy()).WithStatusSubresource(cr).Build()
+			reconciler := &PodReconciler{
+				Client:      fakeClient,
+				Scheme:      scheme,
+				GHCRClient:  &stubGHCRClient{err: tt.err},
+				EnrichQueue: newEnrichQueue(),
+			}
+			defer reconciler.EnrichQueue.ShutDown()
+
+			reconciler.processEnrichRequest(context.Background(), item)
+
+			if got := reconciler.EnrichQueue.NumRequeues(item); got != tt.wantRequeues {
+				t.Errorf("NumRequeues() = %d, want %d", got, tt.wantRequeues)
+			}
+		})
+	}
+}
+
 func TestPodImageSetChanged(t *testing.T) {
 	keep := "docker-pullable://registry.redhat.io/ubi8/ubi@" + testDigest
 	changed := "docker-pullable://registry.redhat.io/ubi8/ubi@" +
@@ -3847,6 +3887,10 @@ func TestApplyGHCRResult(t *testing.T) {
 		{
 			name: "rejected token keeps the previous payload", lookupErr: ghcr.ErrUnauthorized, start: existing(),
 			wantChanged: false, wantData: ghcrPrivate,
+		},
+		{
+			name: "rate limit reports an error and keeps the payload", lookupErr: ghcr.ErrRateLimited, start: existing(),
+			wantChanged: false, wantErr: true, wantData: ghcrPrivate,
 		},
 		{
 			name:      "transient error asks for a retry and keeps the payload",
