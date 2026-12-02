@@ -701,8 +701,8 @@ func timePtr(t time.Time) *metav1.Time {
 }
 
 // parseGHCRRepo splits a ghcr.io repository into the package owner and name.
-// GitHub addresses a package by its repository name, so ghcr.io/org/team/app is
-// package "app" owned by "org".
+// GitHub names a package by the full path after the owner, so
+// ghcr.io/org/team/app is package "team/app" owned by "org".
 func parseGHCRRepo(repository string) (owner, name string) {
 	parts := strings.Split(strings.Trim(repository, "/"), "/")
 	switch {
@@ -711,7 +711,7 @@ func parseGHCRRepo(repository string) (owner, name string) {
 	case len(parts) == 1:
 		return parts[0], parts[0]
 	default:
-		return parts[0], parts[len(parts)-1]
+		return parts[0], strings.Join(parts[1:], "/")
 	}
 }
 

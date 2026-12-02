@@ -110,9 +110,12 @@ type packageResponse struct {
 // organizations and users endpoints, so both are tried and a 404 from each means
 // the package does not exist.
 func (c *HTTPClient) GetPackage(ctx context.Context, owner, name string) (*PackageInfo, error) {
+	// Nested package names such as "team/app" must reach GitHub as one
+	// escaped segment ("team%2Fapp"), so escape both path parameters.
+	escOwner, escName := httpx.PathSeg(owner), httpx.PathSeg(name)
 	paths := []string{
-		fmt.Sprintf("/orgs/%s/packages/container/%s", owner, name),
-		fmt.Sprintf("/users/%s/packages/container/%s", owner, name),
+		fmt.Sprintf("/orgs/%s/packages/container/%s", escOwner, escName),
+		fmt.Sprintf("/users/%s/packages/container/%s", escOwner, escName),
 	}
 
 	var lastErr error

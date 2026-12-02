@@ -3603,7 +3603,8 @@ func TestParseGHCRRepo(t *testing.T) {
 		name       string
 	}{
 		{repository: ghcrOwner + "/app", owner: ghcrOwner, name: ghcrPackageName},
-		{repository: ghcrOwner + "/team/app", owner: ghcrOwner, name: ghcrPackageName},
+		{repository: ghcrOwner + "/team/app", owner: ghcrOwner, name: "team/" + ghcrPackageName},
+		{repository: ghcrOwner + "/a/b/app", owner: ghcrOwner, name: "a/b/" + ghcrPackageName},
 		{repository: "/" + ghcrOwner + "/app/", owner: ghcrOwner, name: ghcrPackageName},
 		{repository: ghcrSoloName, owner: ghcrSoloName, name: ghcrSoloName},
 		{repository: "", owner: "", name: ""},
