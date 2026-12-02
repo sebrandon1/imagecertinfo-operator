@@ -196,7 +196,8 @@ func main() {
 	// GitHub Container Registry flags. Opt-in, because every package endpoint
 	// requires a token even for public packages.
 	flag.BoolVar(&ghcrEnabled, "ghcr-enabled", false,
-		"Enable GitHub Container Registry enrichment for ghcr.io images (requires --github-token, GITHUB_TOKEN, or --github-token-secret-name)")
+		"Enable GitHub Container Registry enrichment for ghcr.io images "+
+			"(requires --github-token, GITHUB_TOKEN, or --github-token-secret-name)")
 	flag.StringVar(&githubToken, "github-token", "",
 		"GitHub token used for ghcr.io package lookups (can also use GITHUB_TOKEN env var)")
 	flag.StringVar(&githubTokenSecretName, "github-token-secret-name", "",
