@@ -35,8 +35,10 @@ kubectl exec -n imagecertinfo-operator-system deploy/imagecertinfo-controller-ma
   curl -s localhost:8081/healthz/pyxis
 ```
 
-These checks are not part of readiness on purpose: an upstream outage must not
-unready or restart the operator. Pass `--api-health-checks=false` to register
+These checks are not part of readiness or liveness on purpose: an upstream
+outage must not unready or restart the operator. controller-runtime does include
+them in the aggregate `/healthz`, which is why the liveness probe targets
+`/healthz/ping` instead. Pass `--api-health-checks=false` to register
 none of them, for example on an air-gapped install where every check would fail.
 
 ## Pyxis API Errors

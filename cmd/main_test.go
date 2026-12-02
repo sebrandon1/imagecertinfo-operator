@@ -418,3 +418,27 @@ func TestAddAPIChecks(t *testing.T) {
 		}
 	})
 }
+
+// TestLivenessIgnoresAPIChecks pins why the liveness probe targets /healthz/ping:
+// a failing API check fails the aggregate /healthz but not the ping subpath.
+func TestLivenessIgnoresAPIChecks(t *testing.T) {
+	handler := &healthz.Handler{Checks: map[string]healthz.Checker{
+		"ping":     healthz.Ping,
+		checkPyxis: apiHealthCheck(checkPyxis, &fakeHealthClient{healthy: false}),
+	}}
+
+	for _, tc := range []struct {
+		path string
+		want int
+	}{
+		{path: "/ping", want: http.StatusOK},
+		{path: "/" + checkPyxis, want: http.StatusInternalServerError},
+		{path: "/", want: http.StatusInternalServerError},
+	} {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.path, nil))
+		if rec.Code != tc.want {
+			t.Errorf("GET %s = %d, want %d", tc.path, rec.Code, tc.want)
+		}
+	}
+}
