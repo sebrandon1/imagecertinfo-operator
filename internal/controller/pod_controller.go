@@ -888,7 +888,7 @@ func (r *PodReconciler) enrichQuaySecurity(
 	if scan == nil {
 		return nil, true
 	}
-	quayData.SecurityScanStatus = scan.Status
+	quayData.SecurityScanStatus = string(scan.Status)
 
 	if scan.Data == nil || scan.Data.Layer == nil {
 		return nil, true
