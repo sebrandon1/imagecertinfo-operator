@@ -71,6 +71,11 @@ var ErrNotFound = errors.New("package not found")
 // packages, so this is the expected result of running without one.
 var ErrUnauthorized = errors.New("github api rejected the credentials")
 
+// ErrRateLimited reports a request GitHub refused because the token's primary
+// or secondary rate limit is used up. Unlike ErrUnauthorized it clears on its
+// own once the limit window resets.
+var ErrRateLimited = errors.New("github api rate limit exceeded")
+
 // HTTPClient implements Client against the GitHub REST API.
 type HTTPClient struct {
 	httpClient *httpx.Client
@@ -129,7 +134,9 @@ func (c *HTTPClient) GetPackage(ctx context.Context, owner, name string) (*Packa
 			return info, nil
 		}
 
-		if errors.Is(err, ErrUnauthorized) {
+		// Neither answer depends on the path: the /users lookup would be
+		// rejected the same way, and a rate-limited retry spends more quota.
+		if errors.Is(err, ErrUnauthorized) || errors.Is(err, ErrRateLimited) {
 			return nil, err
 		}
 
@@ -160,7 +167,15 @@ func (c *HTTPClient) getPackageAt(ctx context.Context, path string) (*PackageInf
 		// Decode below.
 	case http.StatusNotFound:
 		return nil, ErrNotFound
-	case http.StatusUnauthorized, http.StatusForbidden:
+	case http.StatusTooManyRequests:
+		return nil, ErrRateLimited
+	case http.StatusForbidden:
+		if isRateLimited(resp.Header) {
+			return nil, ErrRateLimited
+		}
+
+		return nil, ErrUnauthorized
+	case http.StatusUnauthorized:
 		return nil, ErrUnauthorized
 	default:
 		return nil, fmt.Errorf("github api returned %s", resp.Status)
@@ -183,6 +198,13 @@ func (c *HTTPClient) getPackageAt(ctx context.Context, path string) (*PackageInf
 		UpdatedAt:    payload.UpdatedAt,
 		HTMLURL:      payload.HTMLURL,
 	}, nil
+}
+
+// isRateLimited reports whether a 403 is GitHub's rate-limit answer rather than
+// a credential failure. The primary limit sets X-RateLimit-Remaining to 0 and
+// the secondary limit sends Retry-After; the headers are stable, the body is not.
+func isRateLimited(h http.Header) bool {
+	return h.Get("X-RateLimit-Remaining") == "0" || h.Get("Retry-After") != ""
 }
 
 // IsHealthy reports whether the GitHub API answers requests at all.

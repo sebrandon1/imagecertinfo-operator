@@ -139,6 +139,44 @@ func TestGetPackage(t *testing.T) {
 		}
 	})
 
+	t.Run("separates rate limits from credential failures", func(t *testing.T) {
+		tests := []struct {
+			name    string
+			status  int
+			headers map[string]string
+			want    error
+		}{
+			{"primary limit: 403 with no requests remaining", http.StatusForbidden,
+				map[string]string{"X-RateLimit-Remaining": "0"}, ErrRateLimited},
+			{"secondary limit: 403 with Retry-After", http.StatusForbidden,
+				map[string]string{"Retry-After": "60"}, ErrRateLimited},
+			{"secondary limit: 429", http.StatusTooManyRequests, nil, ErrRateLimited},
+			{"plain 403 is a credential failure", http.StatusForbidden,
+				map[string]string{"X-RateLimit-Remaining": "4999"}, ErrUnauthorized},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				calls := 0
+				client := withServer(t, func(w http.ResponseWriter, r *http.Request) {
+					calls++
+					for k, v := range tt.headers {
+						w.Header().Set(k, v)
+					}
+					w.WriteHeader(tt.status)
+				})
+
+				_, err := client.GetPackage(context.Background(), "example", "app")
+				if !errors.Is(err, tt.want) {
+					t.Errorf("GetPackage() error = %v, want %v", err, tt.want)
+				}
+				if calls != 1 {
+					t.Errorf("calls = %d, want 1: the users endpoint must not be tried", calls)
+				}
+			})
+		}
+	})
+
 	t.Run("reports a server error", func(t *testing.T) {
 		client := withServer(t, func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusInternalServerError)

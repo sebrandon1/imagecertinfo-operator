@@ -643,8 +643,10 @@ func (r *PodReconciler) checkGHCRData(ctx context.Context, crName string, ref *i
 // paths cannot drift apart.
 //
 // It reports whether the status changed, and returns an error only when the
-// lookup should be retried: a missing token will not fix itself and a deleted
-// package will not reappear, so both are terminal for this cycle.
+// lookup did not happen and should be tried again: a missing token will not fix
+// itself and a deleted package will not reappear, so both are terminal for this
+// cycle. A rate limit returns ghcr.ErrRateLimited, which the enrichment worker
+// leaves to the periodic refresh rather than its short backoff.
 func applyGHCRResult(
 	ctx context.Context, cr *securityv1alpha1.ImageCertificationInfo, info *ghcr.PackageInfo, lookupErr error,
 ) (bool, error) {
@@ -658,6 +660,12 @@ func applyGHCRResult(
 		logger.Info("GitHub rejected the request; ghcr.io enrichment needs a token")
 
 		return false, nil
+	case errors.Is(lookupErr, ghcr.ErrRateLimited):
+		// The token is valid but out of quota. Keep the previous enrichment and
+		// report the error so the caller knows the lookup did not happen.
+		logger.Info("GitHub rate limit reached; keeping the previous ghcr.io enrichment")
+
+		return false, lookupErr
 	case errors.Is(lookupErr, ghcr.ErrNotFound):
 		// The package is gone, renamed, or private. Drop the previous payload so
 		// the CR stops advertising metadata GitHub no longer confirms.
@@ -1374,6 +1382,16 @@ func (r *PodReconciler) processEnrichRequest(ctx context.Context, item enrichReq
 
 	// Do not requeue work the manager cancelled; the queue is shutting down.
 	if ctx.Err() != nil {
+		r.EnrichQueue.Forget(item)
+
+		return
+	}
+
+	// A GitHub rate-limit window lasts up to an hour, while the queue's
+	// backoff spends all its retries within a second and each retry costs
+	// more quota. Leave the image to the periodic refresh instead.
+	if errors.Is(err, ghcr.ErrRateLimited) {
+		logger.Info("GitHub rate limit reached; the periodic refresh will retry this image")
 		r.EnrichQueue.Forget(item)
 
 		return
