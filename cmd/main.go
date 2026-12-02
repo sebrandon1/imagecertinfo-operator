@@ -106,6 +106,9 @@ func main() {
 	// GitHub Container Registry configuration flags
 	var ghcrEnabled bool
 	var githubToken string
+	var githubTokenSecretName string
+	var githubTokenSecretNamespace string
+	var githubTokenSecretKey string
 
 	// Quay.io configuration flags
 	var quayEnabled bool
@@ -193,9 +196,16 @@ func main() {
 	// GitHub Container Registry flags. Opt-in, because every package endpoint
 	// requires a token even for public packages.
 	flag.BoolVar(&ghcrEnabled, "ghcr-enabled", false,
-		"Enable GitHub Container Registry enrichment for ghcr.io images (requires --github-token or GITHUB_TOKEN)")
+		"Enable GitHub Container Registry enrichment for ghcr.io images "+
+			"(requires --github-token, GITHUB_TOKEN, or --github-token-secret-name)")
 	flag.StringVar(&githubToken, "github-token", "",
 		"GitHub token used for ghcr.io package lookups (can also use GITHUB_TOKEN env var)")
+	flag.StringVar(&githubTokenSecretName, "github-token-secret-name", "",
+		"Name of the Kubernetes Secret containing the GitHub token")
+	flag.StringVar(&githubTokenSecretNamespace, "github-token-secret-namespace", "",
+		"Namespace of the Kubernetes Secret containing the GitHub token (defaults to POD_NAMESPACE env var)")
+	flag.StringVar(&githubTokenSecretKey, "github-token-secret-key", "token",
+		"Key within the Secret that contains the GitHub token (default: token)")
 
 	// Pyxis API key secret flags
 	flag.StringVar(&pyxisAPIKeySecretName, "pyxis-api-key-secret-name", "",
@@ -232,6 +242,19 @@ func main() {
 	// Determine secret namespace from flag or POD_NAMESPACE env var
 	if pyxisAPIKeySecretNamespace == "" {
 		pyxisAPIKeySecretNamespace = confkit.EnvString("POD_NAMESPACE", "")
+	}
+
+	// Same priority order for the GitHub token: flag > env var > Secret.
+	if githubToken == "" {
+		githubToken = confkit.EnvString("GITHUB_TOKEN", "")
+	}
+	if githubTokenSecretNamespace == "" {
+		githubTokenSecretNamespace = confkit.EnvString("POD_NAMESPACE", "")
+	}
+	githubTokenSecret := secretRef{
+		Namespace: githubTokenSecretNamespace,
+		Name:      githubTokenSecretName,
+		Key:       githubTokenSecretKey,
 	}
 
 	// if the enable-http2 flag is false (the default), http/2 should be disabled
@@ -336,8 +359,21 @@ func main() {
 		os.Exit(1)
 	}
 
-	// The Secret reader is kept so the key can be re-read when it rotates.
+	// One Secret reader serves every Secret-backed credential, and is kept so
+	// those credentials can be re-read when they rotate.
 	var secretReader *secrets.SecretReader
+	sharedSecretReader := func() *secrets.SecretReader {
+		if secretReader == nil {
+			secretClient, err := client.New(restConfig, client.Options{Scheme: scheme})
+			if err != nil {
+				setupLog.Error(err, "unable to create client for reading secret")
+				os.Exit(1)
+			}
+			secretReader = secrets.NewSecretReader(secretClient)
+		}
+
+		return secretReader
+	}
 	var apiKeyFromSecret bool
 
 	// Read Pyxis API key from Secret if not already set and secret name is provided
@@ -347,15 +383,7 @@ func main() {
 			"secretNamespace", pyxisAPIKeySecretNamespace,
 			"secretKey", pyxisAPIKeySecretKey)
 
-		// Create a client for reading the secret
-		secretClient, err := client.New(restConfig, client.Options{Scheme: scheme})
-		if err != nil {
-			setupLog.Error(err, "unable to create client for reading secret")
-			os.Exit(1)
-		}
-
-		secretReader = secrets.NewSecretReader(secretClient)
-		apiKey, err := secretReader.ReadAPIKey(
+		apiKey, err := sharedSecretReader().ReadAPIKey(
 			context.Background(),
 			pyxisAPIKeySecretNamespace,
 			pyxisAPIKeySecretName,
@@ -421,16 +449,20 @@ func main() {
 
 	// Initialize the GitHub Container Registry client if enabled
 	var ghcrClient ghcr.Client
+	var ghcrBaseClient *ghcr.HTTPClient
+	githubTokenFromSecret := false
 	if ghcrEnabled {
-		if githubToken == "" {
-			githubToken = confkit.EnvString("GITHUB_TOKEN", "")
+		if githubToken == "" && githubTokenSecret.Name != "" {
+			githubTokenFromSecret = true
+			githubToken = readGitHubTokenSecret(sharedSecretReader(), githubTokenSecret)
 		}
 		if githubToken == "" {
 			setupLog.Info("GHCR enrichment is enabled without a token: " +
 				"GitHub rejects package lookups, so ghcr.io images stay unenriched")
 		}
 		setupLog.Info("GHCR integration enabled")
-		ghcrClient = ghcr.NewHTTPClient(githubToken)
+		ghcrBaseClient = ghcr.NewHTTPClient(githubToken)
+		ghcrClient = ghcrBaseClient
 	}
 
 	// Initialize Quay.io client if enabled
@@ -531,6 +563,19 @@ func main() {
 		})
 	}
 
+	// The GitHub token Secret rotates the same way. The loop also runs when the
+	// startup read failed, so a Secret created later is picked up.
+	if githubTokenFromSecret && pyxisRefreshInterval > 0 {
+		setupLog.Info("Re-reading GitHub token Secret for rotation",
+			"secretName", githubTokenSecret.Name,
+			"secretNamespace", githubTokenSecret.Namespace,
+			"interval", pyxisRefreshInterval)
+		rotation := githubTokenRotation(ghcrBaseClient, githubTokenSecret, pyxisRefreshInterval)
+		addRunnable(mgr, "github token rotation", func(ctx context.Context) error {
+			return secretReader.StartRotationLoop(ctx, rotation)
+		})
+	}
+
 	// +kubebuilder:scaffold:builder
 
 	if err := mgr.AddHealthzCheck("ping", healthz.Ping); err != nil {
@@ -567,6 +612,58 @@ func main() {
 // addRunnable registers a manager Runnable, exiting if registration fails. A
 // plain RunnableFunc joins the leader-election group, so periodic work that
 // writes CR status runs on one replica only.
+// secretRef names one key in one Secret.
+type secretRef struct {
+	Namespace string
+	Name      string
+	Key       string
+}
+
+// readGitHubTokenSecret reads the GitHub token from its Secret. Unlike the Pyxis
+// key, a failure is not fatal: GHCR enrichment already runs without a token,
+// and the rotation loop picks the token up once the Secret becomes readable.
+func readGitHubTokenSecret(reader *secrets.SecretReader, ref secretRef) string {
+	setupLog.Info("Reading GitHub token from Secret",
+		"secretName", ref.Name, "secretNamespace", ref.Namespace, "secretKey", ref.Key)
+
+	token, err := reader.ReadAPIKey(context.Background(), ref.Namespace, ref.Name, ref.Key)
+	if err != nil {
+		if apierrors.IsForbidden(err) {
+			setupLog.Error(err, "failed to read GitHub token from Secret: RBAC denied",
+				"hint", "the shipped Role only permits reading Secrets named pyxis-api-key and github-token "+
+					"in the operator namespace; patch the Role's resourceNames or use --github-token",
+				"secretName", ref.Name, "secretNamespace", ref.Namespace)
+		} else {
+			setupLog.Error(err, "failed to read GitHub token from Secret; continuing without a token",
+				"secretName", ref.Name, "secretNamespace", ref.Namespace)
+		}
+
+		return ""
+	}
+
+	setupLog.Info("Successfully read GitHub token from Secret")
+
+	return token
+}
+
+// githubTokenRotation re-reads the GitHub token Secret every interval and
+// hands a changed token to the GHCR client.
+func githubTokenRotation(ghcrClient *ghcr.HTTPClient, ref secretRef, interval time.Duration) secrets.KeyRotation {
+	return secrets.KeyRotation{
+		Namespace:  ref.Namespace,
+		SecretName: ref.Name,
+		SecretKey:  ref.Key,
+		Interval:   interval,
+		Initial:    ghcrClient.Token(),
+		OnRotate: func(token string) {
+			ghcrClient.SetToken(token)
+			// Never log the token itself, or its length.
+			setupLog.Info("GitHub token rotated from Secret",
+				"secretName", ref.Name, "secretNamespace", ref.Namespace)
+		},
+	}
+}
+
 func addRunnable(mgr ctrl.Manager, what string, run manager.RunnableFunc) {
 	if err := mgr.Add(run); err != nil {
 		setupLog.Error(err, "unable to add runnable to the manager", "runnable", what)

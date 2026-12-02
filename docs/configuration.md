@@ -36,11 +36,11 @@ restricted with `resourceNames` — a watch would need read access to every Secr
 in the namespace. Rotation is inactive when `--pyxis-refresh-interval=0`.
 
 > [!WARNING]
-> The shipped RBAC grants `get` on **one** Secret, named `pyxis-api-key`, in the
+> The shipped RBAC grants `get` on Secrets named `pyxis-api-key` and `github-token` in the
 > operator namespace (`imagecertinfo-operator-system` by default). The Role is
 > `imagecertinfo-operator-pyxis-secret-reader`; it is declared in
 > [`config/rbac/pyxis_secret_role.yaml`](../config/rbac/pyxis_secret_role.yaml)
-> with `resourceNames: ["pyxis-api-key"]`.
+> with `resourceNames: ["pyxis-api-key", "github-token"]`.
 >
 > Pointing `--pyxis-api-key-secret-name` at any other Secret — or at a Secret in
 > another namespace — fails with `Forbidden`. The operator logs the error and
@@ -51,7 +51,7 @@ in the namespace. Rotation is inactive when `--pyxis-refresh-interval=0`.
 > ```bash
 > kubectl patch role imagecertinfo-operator-pyxis-secret-reader \
 >   -n imagecertinfo-operator-system --type=json \
->   -p '[{"op":"replace","path":"/rules/0/resourceNames/0","value":"your-secret-name"}]'
+>   -p '[{"op":"add","path":"/rules/0/resourceNames/-","value":"your-secret-name"}]'
 > ```
 >
 > A different namespace also needs the Role itself and the RoleBinding subject
@@ -74,6 +74,36 @@ in the namespace. Rotation is inactive when `--pyxis-refresh-interval=0`.
 |------|-------------|---------|
 | `--ghcr-enabled` | Enable GitHub Container Registry enrichment for `ghcr.io` images | `false` |
 | `--github-token` | GitHub token used for package lookups (can also use the `GITHUB_TOKEN` env var) | (none) |
+
+### GitHub token — Kubernetes Secret
+
+Instead of passing the token via flag or environment variable, you can store it in a Kubernetes Secret:
+
+| Flag | Description | Default |
+|------|-------------|---------|
+| `--github-token-secret-name` | Name of the Secret containing the GitHub token | (none) |
+| `--github-token-secret-namespace` | Namespace of the Secret (defaults to `POD_NAMESPACE` env var) | (none) |
+| `--github-token-secret-key` | Key within the Secret that holds the token | `token` |
+
+```bash
+kubectl create secret generic github-token \
+  -n imagecertinfo-operator-system \
+  --from-literal=token=<fine-grained token with packages: read>
+```
+
+Then add `--ghcr-enabled` and `--github-token-secret-name=github-token` to the manager's args.
+
+Priority order: `--github-token` flag → `GITHUB_TOKEN` env var → Secret. The
+Secret is re-read once per `--pyxis-refresh-interval`, exactly like the
+[Pyxis API key](#pyxis-api-key--kubernetes-secret), so a rotated token takes
+effect without a restart.
+
+Unlike the Pyxis key, a Secret that cannot be read does not stop the operator:
+it logs the error and continues without a token, and the rotation loop picks the
+token up once the Secret exists. The shipped Role
+(`imagecertinfo-operator-pyxis-secret-reader`) grants `get` on Secrets named
+`pyxis-api-key` and `github-token` in the operator namespace; any other name or
+namespace fails with `Forbidden` until you extend `resourceNames`.
 
 GHCR enrichment is opt-in because every GitHub package endpoint requires a
 token, even for public packages. Without one, GitHub rejects the lookup and the

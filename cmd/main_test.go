@@ -25,8 +25,14 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
+
+	"github.com/sebrandon1/imagecertinfo-operator/pkg/ghcr"
+	"github.com/sebrandon1/imagecertinfo-operator/pkg/secrets"
 )
 
 type fakeCachedClient struct {
@@ -441,4 +447,61 @@ func TestLivenessIgnoresAPIChecks(t *testing.T) {
 			t.Errorf("GET %s = %d, want %d", tc.path, rec.Code, tc.want)
 		}
 	}
+}
+
+func githubTokenTestSecret(value string) *corev1.Secret {
+	secret := &corev1.Secret{Data: map[string][]byte{"token": []byte(value)}}
+	secret.Name = "github-token"
+	secret.Namespace = "imagecertinfo-operator-system"
+
+	return secret
+}
+
+func TestGitHubTokenFromSecret(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	ref := secretRef{Namespace: "imagecertinfo-operator-system", Name: "github-token", Key: "token"}
+
+	t.Run("startup read and rotation reach the GHCR client", func(t *testing.T) {
+		fakeClient := fake.NewClientBuilder().WithScheme(scheme).
+			WithObjects(githubTokenTestSecret("first")).Build()
+		reader := secrets.NewSecretReader(fakeClient)
+
+		ghcrClient := ghcr.NewHTTPClient(readGitHubTokenSecret(reader, ref))
+		if got := ghcrClient.Token(); got != "first" {
+			t.Fatalf("Token() after startup = %q, want the Secret value", got)
+		}
+
+		ctx := t.Context()
+
+		rotated := make(chan struct{}, 1)
+		rotation := githubTokenRotation(ghcrClient, ref, 5*time.Millisecond)
+		onRotate := rotation.OnRotate
+		rotation.OnRotate = func(token string) { onRotate(token); rotated <- struct{}{} }
+		go func() { _ = reader.StartRotationLoop(ctx, rotation) }()
+
+		if err := fakeClient.Update(ctx, githubTokenTestSecret("second")); err != nil {
+			t.Fatalf("update Secret: %v", err)
+		}
+		select {
+		case <-rotated:
+		case <-time.After(2 * time.Second):
+			t.Fatal("rotation did not pick up the changed Secret")
+		}
+
+		// The client applies Token() to every request (see pkg/ghcr tests).
+		if got := ghcrClient.Token(); got != "second" {
+			t.Errorf("Token() after rotation = %q, want the new Secret value", got)
+		}
+	})
+
+	t.Run("a missing Secret leaves the client without a token", func(t *testing.T) {
+		reader := secrets.NewSecretReader(fake.NewClientBuilder().WithScheme(scheme).Build())
+
+		if got := readGitHubTokenSecret(reader, ref); got != "" {
+			t.Errorf("readGitHubTokenSecret() = %q, want empty for a missing Secret", got)
+		}
+	})
 }
