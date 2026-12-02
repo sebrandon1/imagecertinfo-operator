@@ -210,6 +210,35 @@ func TestNewHTTPClient_SendsToken(t *testing.T) {
 	}
 }
 
+func TestSetToken_AppliesToTheNextRequest(t *testing.T) {
+	var seen []string
+
+	client := withServer(t, func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Header.Get("Authorization"))
+		w.WriteHeader(http.StatusNotFound)
+	})
+	client.SetToken("old-token")
+
+	_, _ = client.GetPackage(context.Background(), "example", "app")
+	client.SetToken("new-token")
+	_, _ = client.GetPackage(context.Background(), "example", "app")
+	client.SetToken("")
+	_, _ = client.GetPackage(context.Background(), "example", "app")
+
+	// Each GetPackage that 404s tries the orgs and then the users endpoint.
+	want := []string{
+		"Bearer old-token", "Bearer old-token",
+		"Bearer new-token", "Bearer new-token",
+		"", "",
+	}
+	if !reflect.DeepEqual(seen, want) {
+		t.Errorf("Authorization headers = %q, want %q", seen, want)
+	}
+	if got := client.Token(); got != "" {
+		t.Errorf("Token() = %q, want empty after clearing it", got)
+	}
+}
+
 func TestIsHealthy(t *testing.T) {
 	tests := []struct {
 		name   string

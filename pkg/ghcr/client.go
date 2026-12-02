@@ -29,6 +29,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/sebrandon1/go-toolbox/httpx"
@@ -79,7 +80,9 @@ var ErrRateLimited = errors.New("github api rate limit exceeded")
 // HTTPClient implements Client against the GitHub REST API.
 type HTTPClient struct {
 	httpClient *httpx.Client
-	token      string
+
+	tokenMu sync.RWMutex
+	token   string
 }
 
 // NewHTTPClient builds a client. An empty token is allowed: every package
@@ -94,11 +97,40 @@ func NewHTTPClient(token string) *HTTPClient {
 			"X-GitHub-Api-Version": {apiVersion},
 		},
 	})
-	if token != "" {
-		client.httpClient.Headers.Set("Authorization", "Bearer "+token)
-	}
+	client.httpClient.SetHeaders = client.applyAuthHeader
 
 	return client
+}
+
+// SetToken replaces the token used for subsequent requests, so a rotated
+// Secret takes effect without a restart. An empty value removes the header. It
+// is safe to call while requests are in flight.
+func (c *HTTPClient) SetToken(token string) {
+	c.tokenMu.Lock()
+	defer c.tokenMu.Unlock()
+
+	c.token = token
+}
+
+// Token reports the token currently in use.
+func (c *HTTPClient) Token() string {
+	c.tokenMu.RLock()
+	defer c.tokenMu.RUnlock()
+
+	return c.token
+}
+
+// applyAuthHeader writes the current token onto a request. httpx calls it for
+// every request after the static headers are applied.
+func (c *HTTPClient) applyAuthHeader(req *http.Request) {
+	token := c.Token()
+	if token == "" {
+		req.Header.Del("Authorization")
+
+		return
+	}
+
+	req.Header.Set("Authorization", "Bearer "+token)
 }
 
 // packageResponse is the JSON shape of the GitHub package endpoints.

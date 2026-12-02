@@ -522,6 +522,7 @@ rules:
   - ""
   resourceNames:
   - pyxis-api-key
+  - github-token
   resources:
   - secrets
   verbs:
