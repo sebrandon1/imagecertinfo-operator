@@ -82,7 +82,7 @@ spec:
             - "ALL"
         livenessProbe:
           httpGet:
-            path: /healthz
+            path: /healthz/ping
             port: 8081
           initialDelaySeconds: 15
           periodSeconds: 20

@@ -533,7 +533,7 @@ func main() {
 
 	// +kubebuilder:scaffold:builder
 
-	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {
+	if err := mgr.AddHealthzCheck("ping", healthz.Ping); err != nil {
 		setupLog.Error(err, "unable to set up health check")
 		os.Exit(1)
 	}
@@ -542,9 +542,11 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Named per-API checks answer "can this pod reach Pyxis / Docker Hub?"
-	// without touching readiness: an upstream outage must not unready or
-	// restart the operator. Quay has no health method in its client library.
+	// Named per-API checks answer "can this pod reach Pyxis / Docker Hub?" at
+	// /healthz/<name>. controller-runtime also folds them into the aggregate
+	// /healthz, so the liveness probe targets /healthz/ping instead: an upstream
+	// outage must not unready or restart the operator. Quay has no health
+	// method in its client library.
 	if apiHealthChecks {
 		if err := addAPIChecks(mgr,
 			namedClient{name: "pyxis", client: pyxisClient},
