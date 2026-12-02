@@ -316,6 +316,29 @@ var (
 		},
 		[]string{labelResult},
 	)
+
+	// GitHub Container Registry API Metrics
+
+	// GHCRRequestsTotal tracks total GitHub packages API requests
+	GHCRRequestsTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: MetricsNamespace,
+			Name:      "ghcr_requests_total",
+			Help:      "Total number of GitHub packages API requests for ghcr.io images",
+		},
+		[]string{labelStatus, labelEndpoint},
+	)
+
+	// GHCRRequestDuration tracks GitHub packages API request duration
+	GHCRRequestDuration = prometheus.NewHistogramVec(
+		prometheus.HistogramOpts{
+			Namespace: MetricsNamespace,
+			Name:      "ghcr_request_duration_seconds",
+			Help:      "Duration of GitHub packages API requests in seconds",
+			Buckets:   []float64{0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0},
+		},
+		[]string{labelEndpoint},
+	)
 )
 
 func init() {
@@ -357,6 +380,9 @@ func init() {
 		QuayRequestsTotal,
 		QuayRequestDuration,
 		QuayCacheHits,
+		// GitHub Container Registry API metrics
+		GHCRRequestsTotal,
+		GHCRRequestDuration,
 	)
 }
 
@@ -551,6 +577,12 @@ func SetDockerHubCacheEntries(count int) {
 func RecordQuayRequest(status, endpoint string, durationSeconds float64) {
 	QuayRequestsTotal.WithLabelValues(status, endpoint).Inc()
 	QuayRequestDuration.WithLabelValues(endpoint).Observe(durationSeconds)
+}
+
+// RecordGHCRRequest records a GitHub packages API request metric
+func RecordGHCRRequest(status, endpoint string, durationSeconds float64) {
+	GHCRRequestsTotal.WithLabelValues(status, endpoint).Inc()
+	GHCRRequestDuration.WithLabelValues(endpoint).Observe(durationSeconds)
 }
 
 // RecordQuayCacheHit records a Quay.io cache hit

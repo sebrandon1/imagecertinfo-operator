@@ -47,6 +47,8 @@ func TestMetricsRegistered(t *testing.T) {
 	QuayRequestsTotal.WithLabelValues("test", "test")
 	QuayRequestDuration.WithLabelValues("test")
 	QuayCacheHits.WithLabelValues("test")
+	GHCRRequestsTotal.WithLabelValues("test", "test")
+	GHCRRequestDuration.WithLabelValues("test")
 
 	metricFamilies, err := crmetrics.Registry.Gather()
 	if err != nil {
@@ -80,6 +82,8 @@ func TestMetricsRegistered(t *testing.T) {
 		"imagecertinfo_quay_requests_total":                {},
 		"imagecertinfo_quay_request_duration_seconds":      {},
 		"imagecertinfo_quay_cache_hits_total":              {},
+		"imagecertinfo_ghcr_requests_total":                {},
+		"imagecertinfo_ghcr_request_duration_seconds":      {},
 		"imagecertinfo_pyxis_cache_entries":                {},
 		"imagecertinfo_dockerhub_cache_entries":            {},
 	}
@@ -290,5 +294,18 @@ func TestSetRefreshErrorCount(t *testing.T) {
 	SetRefreshErrorCount(0)
 	if got := testutil.ToFloat64(RefreshImageErrorsLastCycle); got != 0 {
 		t.Errorf("last-cycle errors = %v, want 0 after a clean cycle", got)
+	}
+}
+
+func TestRecordGHCRRequest(t *testing.T) {
+	before := testutil.ToFloat64(GHCRRequestsTotal.WithLabelValues("rate_limited", "package"))
+
+	RecordGHCRRequest("rate_limited", "package", 0.2)
+
+	if got := testutil.ToFloat64(GHCRRequestsTotal.WithLabelValues("rate_limited", "package")) - before; got != 1 {
+		t.Errorf("ghcr_requests_total{rate_limited,package} delta = %v, want 1", got)
+	}
+	if got := testutil.CollectAndCount(GHCRRequestDuration); got == 0 {
+		t.Error("ghcr_request_duration_seconds has no series, want the observation recorded")
 	}
 }
