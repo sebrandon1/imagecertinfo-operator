@@ -32,6 +32,18 @@ A `denied` request is not retried and leaves the previous enrichment in place, s
 rising `denied` rate means the operator can no longer see the repository rather than
 that Quay is failing.
 
+## GitHub Container Registry API Metrics
+
+| Metric | Type | Labels | Description |
+|--------|------|--------|-------------|
+| `imagecertinfo_ghcr_requests_total` | Counter | `status`, `endpoint` | GitHub packages API lookups for `ghcr.io` images. `status` is `success`, `not_found`, `unauthorized`, `rate_limited`, or `error`; `endpoint` is `package` |
+| `imagecertinfo_ghcr_request_duration_seconds` | Histogram | `endpoint` | Request duration in seconds |
+
+A lookup can make two HTTP requests (the organization endpoint, then the user
+endpoint), and is counted once. A steady `unauthorized` count means the token is
+missing or invalid; a rising `rate_limited` count means the token is running out
+of quota and needs a higher limit or fewer ghcr.io images per refresh.
+
 ## Reconciliation Metrics
 
 | Metric | Type | Labels | Description |

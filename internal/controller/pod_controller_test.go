@@ -3857,6 +3857,40 @@ func TestPodReconciler_EnrichDispatchesToGHCR(t *testing.T) {
 	}
 }
 
+func TestGHCRStatusLabel(t *testing.T) {
+	tests := []struct {
+		err  error
+		want string
+	}{
+		{nil, "success"},
+		{ghcr.ErrNotFound, "not_found"},
+		{ghcr.ErrUnauthorized, "unauthorized"},
+		{ghcr.ErrRateLimited, "rate_limited"},
+		{fmt.Errorf("lookup: %w", ghcr.ErrRateLimited), "rate_limited"},
+		{errors.New("boom"), "error"},
+	}
+
+	for _, tt := range tests {
+		if got := ghcrStatusLabel(tt.err); got != tt.want {
+			t.Errorf("ghcrStatusLabel(%v) = %q, want %q", tt.err, got, tt.want)
+		}
+	}
+}
+
+func TestLookupGHCRPackage_RecordsRequest(t *testing.T) {
+	counter := metrics.GHCRRequestsTotal.WithLabelValues("not_found", "package")
+	before := testutil.ToFloat64(counter)
+
+	reconciler := &PodReconciler{GHCRClient: &stubGHCRClient{err: ghcr.ErrNotFound}}
+	if _, err := reconciler.lookupGHCRPackage(context.Background(), ghcrRepository); !errors.Is(err, ghcr.ErrNotFound) {
+		t.Fatalf("lookupGHCRPackage() error = %v, want ErrNotFound passed through", err)
+	}
+
+	if got := testutil.ToFloat64(counter) - before; got != 1 {
+		t.Errorf("ghcr_requests_total{not_found,package} delta = %v, want 1", got)
+	}
+}
+
 func TestApplyGHCRResult(t *testing.T) {
 	info := &ghcr.PackageInfo{Visibility: ghcrVisibility, VersionCount: 3}
 	existing := func() *securityv1alpha1.GHCRData {

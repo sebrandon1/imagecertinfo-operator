@@ -609,9 +609,7 @@ func (r *PodReconciler) checkGHCRData(ctx context.Context, crName string, ref *i
 		return nil
 	}
 
-	owner, name := parseGHCRRepo(ref.Repository)
-
-	info, err := r.GHCRClient.GetPackage(ctx, owner, name)
+	info, err := r.lookupGHCRPackage(ctx, ref.Repository)
 
 	var cr securityv1alpha1.ImageCertificationInfo
 	if err := r.Get(ctx, client.ObjectKey{Name: crName}, &cr); err != nil {
@@ -636,6 +634,34 @@ func (r *PodReconciler) checkGHCRData(ctx context.Context, crName string, ref *i
 	}
 
 	return nil
+}
+
+// lookupGHCRPackage resolves a ghcr.io repository to its GitHub package and
+// records the request metric. Both the reconcile and refresh paths use it.
+func (r *PodReconciler) lookupGHCRPackage(ctx context.Context, repository string) (*ghcr.PackageInfo, error) {
+	owner, name := parseGHCRRepo(repository)
+
+	start := time.Now()
+	info, err := r.GHCRClient.GetPackage(ctx, owner, name)
+	metrics.RecordGHCRRequest(ghcrStatusLabel(err), "package", time.Since(start).Seconds())
+
+	return info, err
+}
+
+// ghcrStatusLabel maps a package lookup result to a bounded metric label.
+func ghcrStatusLabel(err error) string {
+	switch {
+	case err == nil:
+		return "success"
+	case errors.Is(err, ghcr.ErrNotFound):
+		return "not_found"
+	case errors.Is(err, ghcr.ErrUnauthorized):
+		return "unauthorized"
+	case errors.Is(err, ghcr.ErrRateLimited):
+		return "rate_limited"
+	default:
+		return "error"
+	}
 }
 
 // applyGHCRResult folds one package lookup into a CR's status. It is the single
@@ -1578,9 +1604,7 @@ func (r *PodReconciler) refreshSingleImage(ctx context.Context, cr *securityv1al
 			clearDockerHubStatus(&latestCR)
 		}
 	} else if cr.Spec.Registry == RegistryGHCR && r.GHCRClient != nil {
-		owner, name := parseGHCRRepo(cr.Spec.Repository)
-
-		info, lookupErr := r.GHCRClient.GetPackage(ctx, owner, name)
+		info, lookupErr := r.lookupGHCRPackage(ctx, cr.Spec.Repository)
 
 		if _, err := applyGHCRResult(ctx, &latestCR, info, lookupErr); err != nil {
 			return err
