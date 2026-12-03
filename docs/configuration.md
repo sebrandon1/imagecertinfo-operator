@@ -217,6 +217,11 @@ therefore no longer stops refresh for Docker Hub and Quay.io images.
 |------|-------------|---------|
 | `--enable-http2` | Enable HTTP/2 for the webhook and metrics servers | `false` |
 
+TLS versions, cipher suites and key-exchange groups are left at Go's defaults, so hybrid
+post-quantum key exchange stays enabled. See
+[Security and Post-Quantum Cryptography](security.md) for the posture, the live upstream probe
+and the regression guard.
+
 ---
 
 Next: [Troubleshooting](troubleshooting.md)

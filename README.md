@@ -50,6 +50,7 @@ kubectl delete -f https://raw.githubusercontent.com/sebrandon1/imagecertinfo-ope
 | [Architecture](docs/architecture.md) | How the operator works, comparison with Red Hat ACS |
 | [Usage](docs/usage.md) | View images, find vulnerabilities, check certification |
 | [Prometheus Metrics](docs/metrics.md) | Metrics reference and example PromQL queries |
+| [Security and Post-Quantum Cryptography](docs/security.md) | TLS defaults, ML-KEM posture, and the PQC regression guard |
 | [Troubleshooting](docs/troubleshooting.md) | Common issues and fixes |
 
 ## Prerequisites

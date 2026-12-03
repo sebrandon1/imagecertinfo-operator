@@ -71,6 +71,23 @@ func init() {
 	// +kubebuilder:scaffold:scheme
 }
 
+// buildTLSOpts returns the TLS modifiers applied to the manager's webhook and
+// metrics servers. The only modifier disables HTTP/2, which avoids the Stream
+// Cancellation and Rapid Reset CVEs (GHSA-qppj-fm5r-hxr3, GHSA-4374-p667-p6c8).
+// MinVersion, CurvePreferences and CipherSuites are deliberately left at Go's
+// defaults so post-quantum key exchange stays enabled.
+func buildTLSOpts(enableHTTP2 bool) []func(*tls.Config) {
+	if enableHTTP2 {
+		return nil
+	}
+	return []func(*tls.Config){
+		func(c *tls.Config) {
+			setupLog.Info("disabling http/2")
+			c.NextProtos = []string{"http/1.1"}
+		},
+	}
+}
+
 // nolint:gocyclo
 func main() {
 	var metricsAddr string
@@ -80,7 +97,6 @@ func main() {
 	var probeAddr string
 	var secureMetrics bool
 	var enableHTTP2 bool
-	var tlsOpts []func(*tls.Config)
 
 	// Pyxis configuration flags
 	var pyxisEnabled bool
@@ -257,20 +273,7 @@ func main() {
 		Key:       githubTokenSecretKey,
 	}
 
-	// if the enable-http2 flag is false (the default), http/2 should be disabled
-	// due to its vulnerabilities. More specifically, disabling http/2 will
-	// prevent from being vulnerable to the HTTP/2 Stream Cancellation and
-	// Rapid Reset CVEs. For more information see:
-	// - https://github.com/advisories/GHSA-qppj-fm5r-hxr3
-	// - https://github.com/advisories/GHSA-4374-p667-p6c8
-	disableHTTP2 := func(c *tls.Config) {
-		setupLog.Info("disabling http/2")
-		c.NextProtos = []string{"http/1.1"}
-	}
-
-	if !enableHTTP2 {
-		tlsOpts = append(tlsOpts, disableHTTP2)
-	}
+	tlsOpts := buildTLSOpts(enableHTTP2)
 
 	// Initial webhook TLS options
 	webhookTLSOpts := tlsOpts
