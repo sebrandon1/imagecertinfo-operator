@@ -102,11 +102,28 @@ jobs:
           TAGS: ${{ steps.meta.outputs.tags }}
         run: |
           # Sign the image by digest for each tag
-          images=""
+          images=()
           for tag in ${TAGS}; do
-            images+="${tag}@${DIGEST} "
+            images+=("${tag}@${DIGEST}")
           done
-          cosign sign --yes ${images}
+          # Retry with backoff: a brief Sigstore outage (e.g. Rekor rejecting
+          # uploads) would otherwise leave the pushed tags unsigned and skip
+          # the remaining release steps. Re-signing an already-signed digest
+          # only adds another signature, so retrying the full set is safe.
+          max_attempts=5
+          delay=15
+          for attempt in $(seq 1 "${max_attempts}"); do
+            if cosign sign --yes "${images[@]}"; then
+              exit 0
+            fi
+            if [ "${attempt}" -eq "${max_attempts}" ]; then
+              echo "::error::cosign sign failed after ${max_attempts} attempts"
+              exit 1
+            fi
+            echo "::warning::cosign sign attempt ${attempt}/${max_attempts} failed; retrying in ${delay}s"
+            sleep "${delay}"
+            delay=$((delay * 2))
+          done
 
       - name: Verify container image signature
         env:
