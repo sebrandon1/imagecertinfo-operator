@@ -80,12 +80,12 @@ var _ = Describe("Image Certification Detection", Label("Nightly", "Certificatio
 
 		By("creating test namespace")
 		cmd = exec.Command("kubectl", "create", "ns", testNamespace)
-		_, err = utils.Run(cmd)
+		_, err = utils.RunIdempotent(cmd)
 		Expect(err).NotTo(HaveOccurred(), "Failed to create test namespace")
 
 		By("creating secondary test namespace")
 		cmd = exec.Command("kubectl", "create", "ns", secondaryTestNamespace)
-		_, err = utils.Run(cmd)
+		_, err = utils.RunIdempotent(cmd)
 		Expect(err).NotTo(HaveOccurred(), "Failed to create secondary test namespace")
 
 		By("labeling the test namespace to enforce the restricted security policy")
