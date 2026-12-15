@@ -59,6 +59,26 @@ func Run(cmd *exec.Cmd) (string, error) {
 	return string(output), nil
 }
 
+// RunIdempotent executes the provided command, treating an "AlreadyExists"
+// failure as success. The e2e workflow retries the whole suite against the same
+// Kind cluster, so setup steps that create named resources would otherwise fail
+// on every attempt after the first.
+func RunIdempotent(cmd *exec.Cmd) (string, error) {
+	output, err := Run(cmd)
+	if err != nil && isAlreadyExists(output) {
+		return output, nil
+	}
+
+	return output, err
+}
+
+// isAlreadyExists reports whether the command output describes a resource that
+// already exists.
+func isAlreadyExists(output string) bool {
+	lower := strings.ToLower(output)
+	return strings.Contains(lower, "alreadyexists") || strings.Contains(lower, "already exists")
+}
+
 // UninstallCertManager uninstalls the cert manager
 func UninstallCertManager() {
 	url := fmt.Sprintf(certmanagerURLTmpl, certmanagerVersion)
