@@ -30,6 +30,10 @@ linters:
     modernize:
       disable:
         - omitzero
+    gosec:
+      excludes:
+        # Retry backoff jitter does not need a cryptographically secure RNG.
+        - G404
   exclusions:
     generated: lax
     rules:
@@ -40,6 +44,15 @@ linters:
           - dupl
           - lll
         path: internal/*
+      # Tests intentionally use fixed fixture values (G101), skip TLS
+      # verification against throwaway servers (G402), and shell out to kubectl
+      # (G204).
+      - linters:
+          - gosec
+        path: _test\.go
+      - linters:
+          - gosec
+        path: ^test/
     paths:
       - third_party$
       - builtin$

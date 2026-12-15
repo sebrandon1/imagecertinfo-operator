@@ -1,0 +1,15 @@
+# govulncheck allowlist — temporarily suppress accepted vulnerabilities.
+#
+# Only add an entry when all of these hold:
+#   1. The vulnerability is in a transitive dependency that cannot be bumped
+#      directly yet.
+#   2. There is a comment (and ideally a tracking issue) explaining why.
+#   3. The entry is removed as soon as a fixed version is available.
+#
+# Prefer fixing the dependency. An empty file means every current finding is
+# fixed rather than suppressed — keep it that way where you can.
+#
+# Format: one GO-YYYY-NNNN ID per line, nothing else.
+# Example:
+#   # GO-2026-5970 — waiting on controller-runtime to bump x/text
+#   GO-2026-5970
