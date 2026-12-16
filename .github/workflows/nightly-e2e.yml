@@ -10,7 +10,8 @@ permissions: read-all
 jobs:
   e2e-kubernetes:
     name: E2E Tests on Kubernetes
-    runs-on: ubuntu-latest
+    # Pinned image for reproducibility; ubuntu-latest moves under us.
+    runs-on: ubuntu-24.04
     steps:
       - name: Clone the code
         uses: actions/checkout@v7
@@ -82,10 +83,12 @@ jobs:
 
   e2e-openshift:
     name: E2E Tests on OpenShift
-    runs-on: ubuntu-latest
+    # Pinned: OCP 4.20 fails SSH during CRC start on ubuntu-26.04 (ubuntu-latest).
+    # Bump desiredOCPVersion to 4.22+ before moving this back to ubuntu-latest.
+    runs-on: ubuntu-24.04
     steps:
       - name: Check Red Hat Status
-        uses: palmsoftware/redhat-status@v0
+        uses: palmsoftware/redhat-status@v0.0.3
         with:
           components: |
             api.openshift.com
