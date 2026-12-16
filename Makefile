@@ -97,7 +97,7 @@ CLUSTER_TYPE ?= kubernetes
 
 .PHONY: test-e2e-nightly
 test-e2e-nightly: manifests generate fmt vet ## Run nightly e2e tests with certification verification. Expects a running cluster.
-	CLUSTER_TYPE=$(CLUSTER_TYPE) go test -tags=e2e ./test/e2e/ -v -ginkgo.v -ginkgo.label-filter="Nightly || Certification" -timeout 10m
+	CLUSTER_TYPE=$(CLUSTER_TYPE) go test -tags=e2e ./test/e2e/ -v -ginkgo.v -ginkgo.label-filter="Nightly || Certification" -ginkgo.flake-attempts=2 -timeout 20m
 
 .PHONY: lint
 lint: golangci-lint ## Run golangci-lint linter

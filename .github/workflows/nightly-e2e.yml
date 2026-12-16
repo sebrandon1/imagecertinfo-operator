@@ -12,6 +12,8 @@ jobs:
     name: E2E Tests on Kubernetes
     # Pinned image for reproducibility; ubuntu-latest moves under us.
     runs-on: ubuntu-24.04
+    # Bound the job so a hung cluster cannot run to the 6h default.
+    timeout-minutes: 45
     steps:
       - name: Clone the code
         uses: actions/checkout@v7
@@ -61,13 +63,9 @@ jobs:
           kubectl wait --for=condition=available --timeout=120s deployment/imagecertinfo-operator-controller-manager -n imagecertinfo-operator-system
 
       - name: Run nightly e2e tests
-        uses: nick-fields/retry@v4.0.0
-        with:
-          max_attempts: 3
-          timeout_minutes: 60
-          retry_wait_seconds: 60
-          command: |
-            make test-e2e-nightly CLUSTER_TYPE=kubernetes
+        # No outer retry: a deterministic failure would just run 3x. Flaky
+        # specs are retried individually via -ginkgo.flake-attempts in the make target.
+        run: make test-e2e-nightly CLUSTER_TYPE=kubernetes
 
       - name: Collect logs on failure
         if: failure()
@@ -86,6 +84,8 @@ jobs:
     # Pinned: OCP 4.20 fails SSH during CRC start on ubuntu-26.04 (ubuntu-latest).
     # Bump desiredOCPVersion to 4.22+ before moving this back to ubuntu-latest.
     runs-on: ubuntu-24.04
+    # Cluster creation plus the suite; bound it so a hung CRC cannot run to 6h.
+    timeout-minutes: 60
     steps:
       - name: Check Red Hat Status
         uses: palmsoftware/redhat-status@v0.0.3
@@ -98,10 +98,29 @@ jobs:
         env:
           PULL_SECRET: ${{ secrets.PULL_SECRET }}
         run: |
-          if [ -z "$PULL_SECRET" ]; then
-            echo "::notice::PULL_SECRET not configured, skipping OpenShift tests"
-            echo "SKIP_OCP=true" >> $GITHUB_ENV
+          if [ -n "$PULL_SECRET" ]; then
+            echo "PULL_SECRET is configured"
+            exit 0
           fi
+
+          # A missing secret must never look like a passing nightly (it silently
+          # skipped OpenShift for many runs). Fail scheduled runs; allow manual
+          # dispatches to skip with a visible warning.
+          {
+            echo "### OpenShift E2E skipped"
+            echo ""
+            echo "Repository secret \`PULL_SECRET\` is not configured, so the"
+            echo "OpenShift suite cannot run. Scheduled runs fail rather than"
+            echo "reporting a false green."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            echo "::error::PULL_SECRET not configured; failing scheduled run instead of silently skipping OpenShift tests"
+            exit 1
+          fi
+
+          echo "::warning::PULL_SECRET not configured, skipping OpenShift tests (non-scheduled run)"
+          echo "SKIP_OCP=true" >> "$GITHUB_ENV"
 
       - name: Clone the code
         if: ${{ env.SKIP_OCP != 'true' }}
@@ -119,23 +138,69 @@ jobs:
         with:
           ocpPullSecret: ${{ secrets.PULL_SECRET }}
           desiredOCPVersion: "4.20"
+          # Cache the 3-5 GB CRC bundle across runs: fewer downloads, fewer flakes.
+          bundleCache: true
+
+      - name: Wait for cluster operators to stabilize
+        if: ${{ env.SKIP_OCP != 'true' }}
+        run: |
+          # quick-ocp can return before cluster operators are stable, which leads
+          # to API connection resets in later steps. Wait for Available and
+          # non-Progressing operators before continuing.
+          for attempt in $(seq 1 30); do
+            unstable=$(oc get clusteroperators \
+              -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.conditions[?(@.type=="Available")].status}{" "}{.status.conditions[?(@.type=="Progressing")].status}{"\n"}{end}' \
+              | awk 'NF<3 || $2!="True" || $3=="True"')
+            if [ -z "$unstable" ]; then
+              echo "All cluster operators are Available and stable"
+              exit 0
+            fi
+            echo "Waiting on cluster operators: $(echo "$unstable" | awk '{print $1}' | paste -sd, -)"
+            sleep 10
+          done
+          echo "::error::Cluster operators did not stabilize in time"
+          oc get clusteroperators
+          exit 1
 
       - name: Setup OpenShift internal registry access
         if: ${{ env.SKIP_OCP != 'true' }}
         run: |
           # Expose the internal registry
           oc patch configs.imageregistry.operator.openshift.io/cluster --type merge -p '{"spec":{"defaultRoute":true}}'
-          # Wait for the route to be available
-          sleep 15
-          # Get the registry route
-          REGISTRY_HOST=$(oc get route default-route -n openshift-image-registry --template='{{ .spec.host }}')
-          echo "REGISTRY_HOST=${REGISTRY_HOST}" >> $GITHUB_ENV
+
+          # Poll for the default route instead of a fixed sleep.
+          REGISTRY_HOST=""
+          for attempt in $(seq 1 60); do
+            REGISTRY_HOST=$(oc get route default-route -n openshift-image-registry -o jsonpath='{.spec.host}' 2>/dev/null || true)
+            if [ -n "$REGISTRY_HOST" ]; then
+              break
+            fi
+            sleep 5
+          done
+          if [ -z "$REGISTRY_HOST" ]; then
+            echo "::error::Timed out waiting for openshift-image-registry default route"
+            exit 1
+          fi
+          echo "REGISTRY_HOST=${REGISTRY_HOST}" >> "$GITHUB_ENV"
+
           # Configure Docker to trust the insecure registry
           echo "{\"insecure-registries\": [\"${REGISTRY_HOST}\"]}" | sudo tee /etc/docker/daemon.json
           sudo systemctl restart docker
-          sleep 5
+
+          # Wait for the Docker daemon to come back rather than a fixed sleep.
+          for attempt in $(seq 1 30); do
+            if docker info >/dev/null 2>&1; then
+              break
+            fi
+            sleep 2
+          done
+          if ! docker info >/dev/null 2>&1; then
+            echo "::error::Docker daemon did not come back after restart"
+            exit 1
+          fi
+
           # Login to the internal registry
-          oc whoami -t | docker login ${REGISTRY_HOST} -u $(oc whoami) --password-stdin
+          oc whoami -t | docker login "${REGISTRY_HOST}" -u "$(oc whoami)" --password-stdin
 
       - name: Build operator image
         if: ${{ env.SKIP_OCP != 'true' }}
@@ -167,13 +232,9 @@ jobs:
 
       - name: Run nightly e2e tests
         if: ${{ env.SKIP_OCP != 'true' }}
-        uses: nick-fields/retry@v4.0.0
-        with:
-          max_attempts: 3
-          timeout_minutes: 60
-          retry_wait_seconds: 60
-          command: |
-            make test-e2e-nightly CLUSTER_TYPE=openshift
+        # No outer retry: deterministic failures should fail fast. Flaky specs are
+        # retried individually via -ginkgo.flake-attempts in the make target.
+        run: make test-e2e-nightly CLUSTER_TYPE=openshift
 
       - name: Collect logs on failure
         if: ${{ failure() && env.SKIP_OCP != 'true' }}
