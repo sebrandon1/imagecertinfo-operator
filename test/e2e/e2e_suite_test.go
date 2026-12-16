@@ -49,15 +49,23 @@ func TestE2E(t *testing.T) {
 }
 
 var _ = BeforeSuite(func() {
-	By("building the manager image")
-	cmd := exec.Command("make", "docker-build", fmt.Sprintf("IMG=%s", managerImage))
-	_, err := utils.Run(cmd)
-	ExpectWithOffset(1, err).NotTo(HaveOccurred(), "Failed to build the manager image")
+	// The build-and-load steps only apply to Kind, where the suite owns the
+	// cluster lifecycle. On an existing cluster (e.g. OpenShift) the caller
+	// builds, pushes and deploys the operator before invoking this suite, so
+	// loading into Kind would fail with "no nodes found for cluster".
+	if GetClusterType() == ClusterTypeKubernetes {
+		By("building the manager image")
+		cmd := exec.Command("make", "docker-build", fmt.Sprintf("IMG=%s", managerImage))
+		_, err := utils.Run(cmd)
+		ExpectWithOffset(1, err).NotTo(HaveOccurred(), "Failed to build the manager image")
 
-	// The manager image must be loaded into the isolated Kind cluster before deployment.
-	By("loading the manager image on Kind")
-	err = utils.LoadImageToKindClusterWithName(managerImage)
-	ExpectWithOffset(1, err).NotTo(HaveOccurred(), "Failed to load the manager image into Kind")
+		// The manager image must be loaded into the isolated Kind cluster before deployment.
+		By("loading the manager image on Kind")
+		err = utils.LoadImageToKindClusterWithName(managerImage)
+		ExpectWithOffset(1, err).NotTo(HaveOccurred(), "Failed to load the manager image into Kind")
+	} else {
+		_, _ = fmt.Fprintf(GinkgoWriter, "Skipping image build/load (cluster type is not Kind)\n")
+	}
 
 	setupCertManager()
 })
