@@ -141,8 +141,8 @@ github.com/prometheus/procfs v0.22.0/go.mod h1:CvmFr/GVhIjIvWJZW3tgkODBQMRIf0EyW
 github.com/rogpeppe/go-internal v1.16.0 h1:O9DK+vNMDVGLr2BeZqmpLeMjiMNkuXfcqntWbZV6S5g=
 github.com/rogpeppe/go-internal v1.16.0/go.mod h1:DrUVZyrJU+txYW5/1kwtXQSMFio52ZOxX7yM1VHvnxs=
 github.com/russross/blackfriday/v2 v2.1.0/go.mod h1:+Rmxgy9KzJVeS9/2gXHxylqXiyQDYRxCVz55jmeOWTM=
-github.com/sebrandon1/go-quay v1.3.2 h1:IF+/3tdT+rjbWNuuhTDqvdtX6Nfa6Gn6E8RiTYXsrQs=
-github.com/sebrandon1/go-quay v1.3.2/go.mod h1:TzNZOWU6Eg3wXPXnsiq/1YfSY9WA7/PtFdpB9Tn9myU=
+github.com/sebrandon1/go-quay v1.3.3 h1:v4JVH15whzb4G/xJy2M6KzHpHaXgBIqcQBXDdqYeJPw=
+github.com/sebrandon1/go-quay v1.3.3/go.mod h1:csusPRrZjOW5Q1pPfREYDbBHhF5al54UpsiMyOYRFn4=
 github.com/sebrandon1/go-toolbox v0.1.4 h1:SlDnzTQIz0/pLeKbBedErPsnGNz7rY6dApagvzn6gC0=
 github.com/sebrandon1/go-toolbox v0.1.4/go.mod h1:nahQYtiikVMzSN8AY0FuuWOWriTPcFC7Kv5h2wGyebI=
 github.com/sergi/go-diff v1.4.5 h1:3LvhZn2aCAWagLwIhga3BZiEZ82j5+oQ0vKDwkhjHCI=
