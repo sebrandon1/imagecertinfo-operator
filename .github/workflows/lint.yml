@@ -9,7 +9,8 @@ permissions: read-all
 jobs:
   lint:
     name: Run on Ubuntu
-    runs-on: ubuntu-24.04
+    # ARM runners ran this job 20-35% faster in a 3x3 cold-cache benchmark.
+    runs-on: ubuntu-24.04-arm
     steps:
       - name: Clone the code
         uses: actions/checkout@v7
