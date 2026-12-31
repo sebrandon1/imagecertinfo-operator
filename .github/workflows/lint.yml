@@ -29,6 +29,6 @@ jobs:
       # The action downloads the release binary instead of compiling it
       # (go install took ~70s) and caches lint results between runs.
       - name: Run linter
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10
         with:
           version: ${{ steps.golangci.outputs.version }}
